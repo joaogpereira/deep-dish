@@ -92,7 +92,17 @@ const PublicNavbar: React.FC = () => {
           ) : (
             <>
               <Link to="/login" onClick={() => setMenuOpen(false)}>
-                <Button variant="ghost" className="w-full" size="sm">Entrar</Button>
+                {/* Na landing o painel deste menu e sempre escuro (bg-dark-surface
+                    acima), entao o texto do ghost precisa ser forcado: no tema claro
+                    ele viraria escuro sobre fundo escuro e o botao sumiria. Mesma
+                    regra da versao desktop. */}
+                <Button
+                  variant="ghost"
+                  className={`w-full ${isLanding ? 'text-dark-surface-foreground/80 hover:text-white hover:bg-white/10' : ''}`}
+                  size="sm"
+                >
+                  Entrar
+                </Button>
               </Link>
               <Link to="/register" onClick={() => setMenuOpen(false)}>
                 <Button className="w-full" size="sm">Criar conta</Button>
