@@ -83,10 +83,11 @@ class OpenRouterClient
                 ->acceptJson()
                 ->post(rtrim((string) config('services.openrouter.base_url'), '/').'/chat/completions', $corpo);
         } catch (ConnectionException $e) {
-            // Timeout e DNS/conexão caem aqui. Mensagem curta no retorno, detalhe no log.
+            // Timeout, DNS e TLS caem todos aqui. Mensagem classificada no retorno,
+            // detalhe no log.
             Log::warning('openrouter.conexao', ['modelo' => $modelo, 'erro' => $e->getMessage()]);
 
-            return RespostaLlm::falha('Assistente indisponível: tempo de resposta excedido.');
+            return RespostaLlm::falha($this->mensagemDeConexao($e->getMessage()));
         } catch (Throwable $e) {
             Log::error('openrouter.inesperado', ['modelo' => $modelo, 'erro' => $e->getMessage()]);
 
@@ -141,9 +142,32 @@ class OpenRouterClient
             'id' => $json['id'] ?? null,
         ]);
 
+        $texto = trim((string) ($escolha['message']['content'] ?? ''));
+        $toolCalls = $this->extrairToolCalls($escolha['message']['tool_calls'] ?? []);
+
+        // Texto vazio COM tool_calls é o caminho normal da #178: o modelo pediu
+        // ferramenta em vez de responder. Vazio SEM tool_calls é beco sem saída —
+        // tratar como sucesso entregaria uma bolha de resposta em branco na tela,
+        // sem nada que explique ao dono do restaurante o que aconteceu.
+        //
+        // Acontece sobretudo com modelo de raciocínio, que devolve 'content' nulo e
+        // põe a saída em 'reasoning'. O log registra se era esse o caso: a correção
+        // durável é trocar OPENROUTER_MODEL por um modelo sem raciocínio, não
+        // publicar o monólogo interno do modelo como resposta.
+        if ($texto === '' && $toolCalls === []) {
+            Log::warning('openrouter.resposta_vazia', [
+                'modelo' => $json['model'] ?? $modelo,
+                'motivo_parada' => $escolha['finish_reason'] ?? null,
+                'tinha_reasoning' => isset($escolha['message']['reasoning']),
+                'id' => $json['id'] ?? null,
+            ]);
+
+            return RespostaLlm::falha('O assistente não conseguiu formular uma resposta. Tente perguntar de outro jeito.');
+        }
+
         return RespostaLlm::sucesso(
-            texto: (string) ($escolha['message']['content'] ?? ''),
-            toolCalls: $this->extrairToolCalls($escolha['message']['tool_calls'] ?? []),
+            texto: $texto,
+            toolCalls: $toolCalls,
             uso: $uso,
             motivoParada: isset($escolha['finish_reason']) ? (string) $escolha['finish_reason'] : null,
         );
@@ -184,6 +208,29 @@ class OpenRouterClient
         }
 
         return $chamadas;
+    }
+
+    /**
+     * Mensagem por tipo de falha de conexão.
+     *
+     * Tudo que impede a requisição de completar chega como um único
+     * ConnectionException: timeout, DNS e TLS. Chamar tudo de "tempo de resposta
+     * excedido" manda quem diagnostica para o lado errado — uma interceptação de
+     * TLS (cURL 60, comum em rede com firewall que inspeciona HTTPS) falha em
+     * milissegundos, não nos 20s do timeout, e nenhum ajuste de timeout resolve.
+     *
+     * A classificação é pelo texto porque o ConnectionException do Laravel não
+     * expõe o código do cURL. O \b evita que 'cURL error 6' (DNS) case com
+     * 'cURL error 60' (certificado).
+     */
+    private function mensagemDeConexao(string $erro): string
+    {
+        return match (true) {
+            preg_match('/cURL error 28\b/', $erro) === 1 || stripos($erro, 'timed out') !== false => 'Assistente indisponível: tempo de resposta excedido.',
+            preg_match('/cURL error (35|58|60|77|83)\b/', $erro) === 1 || stripos($erro, 'ssl') !== false => 'Assistente indisponível: falha de certificado na conexão com o provedor.',
+            preg_match('/cURL error 6\b/', $erro) === 1 || stripos($erro, 'could not resolve') !== false => 'Assistente indisponível: não foi possível resolver o endereço do provedor.',
+            default => 'Assistente indisponível: falha de conexão com o provedor.',
+        };
     }
 
     /** Mensagem para o usuário por status, sem vazar detalhe de infraestrutura. */
