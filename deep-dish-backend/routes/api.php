@@ -97,6 +97,12 @@ Route::prefix('restaurante')->middleware(['auth:restaurante', \App\Http\Middlewa
     Route::post('/assistente/chat', [App\Http\Controllers\AssistenteChatController::class, 'chat'])
         ->middleware('throttle:assistente');
 
+    // A conversa aberta, para a tela se recuperar ao ser remontada. FORA do
+    // 'throttle:assistente' de propósito: aquele limite existe para conter
+    // chamada ao LLM, que custa, e esta aqui só lê o banco. Compartilhar o
+    // balde faria cada abertura do painel gastar cota de pergunta.
+    Route::get('/assistente/conversa', [App\Http\Controllers\AssistenteChatController::class, 'conversa']);
+
     Route::get('/me', [App\Http\Controllers\Auth\RestauranteAuthController::class, 'me']);
     Route::put('/me', [App\Http\Controllers\Auth\RestauranteAuthController::class, 'update']);
     Route::post('/me/imagem', [App\Http\Controllers\Auth\RestauranteAuthController::class, 'uploadImagem']);

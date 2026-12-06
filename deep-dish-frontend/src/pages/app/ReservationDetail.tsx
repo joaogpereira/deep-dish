@@ -91,7 +91,13 @@ const ReservationDetail: React.FC = () => {
   }
 
   const restaurante = reservation.mesa?.restaurante;
-  const canCancel = reservation.status === 'confirmada' || reservation.status === 'em_andamento';
+  // Só antes do check-in. Depois dele a pessoa ESTÁ na mesa, e cancelar dispara
+  // o ciclo de limpeza (#171) + processarPromocoes: o próximo da fila seria
+  // chamado para uma mesa que ainda tem gente comendo, sem ninguém no salão
+  // saber. Encerrar a visita é do restaurante ("Liberar mesa"), que é quem vê a
+  // mesa esvaziar. O backend continua aceitando `em_andamento` de propósito — é
+  // por ali que o restaurante abre o ciclo de limpeza.
+  const canCancel = reservation.status === 'confirmada';
 
   return (
     <div className="max-w-lg mx-auto space-y-6 animate-fade-in">
@@ -147,7 +153,8 @@ const ReservationDetail: React.FC = () => {
           )}
           {reservation.status === 'em_andamento' && (
             <div className="rounded-xl bg-emerald-500/10 p-4 text-xs text-emerald-700 dark:text-emerald-400 leading-relaxed">
-              Check-in realizado! Aproveite sua refeição.
+              Check-in realizado! Aproveite sua refeição. Precisa sair antes? Avise o restaurante —
+              é ele que libera a mesa.
             </div>
           )}
           {reservation.status === 'expirada' && (

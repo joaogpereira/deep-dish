@@ -10,7 +10,7 @@ import { reservationsService } from '@/services/reservations.service';
 import { Reserva } from '@/types';
 import { Users, Clock, Hash, ListOrdered, Home, PartyPopper, CalendarCheck, Info } from 'lucide-react';
 import { toast } from 'sonner';
-import { formatBRT, isEstimativaHistorica } from '@/lib/utils';
+import { formatBRT, formatEspera, isEstimativaHistorica } from '@/lib/utils';
 import { useRealtime } from '@/hooks/useRealtime';
 import { useFilaAtual, FilaAtual } from '@/hooks/useFilaAtual';
 import { useAuth } from '@/contexts/AuthContext';
@@ -207,7 +207,7 @@ const Queue: React.FC = () => {
   }
 
   // ── Tela: aguardando na fila ──────────────────────────────────────────────
-  const { entry, restaurantName, restaurantImage, horarioReserva } = state;
+  const { entry, restaurantName, restaurantImage } = state;
 
   // Exige minutos + nivel válidos juntos — um nivel ausente/quebrado não pode
   // ser silenciosamente tratado como 'padrao' (ver isEstimativaHistorica).
@@ -248,9 +248,14 @@ const Queue: React.FC = () => {
           )}
           <div className="flex-1 min-w-0">
             <h2 className="font-display font-semibold text-foreground truncate">{restaurantName}</h2>
-            {horarioReserva && (
+            {/* Quando você entrou, não a janela da fila. O horarioReserva é o
+                balde de hora cheia: quem entrava 20:56 lia "20:00" e achava que
+                o sistema tinha errado a hora. */}
+            {entry.created_at && (
               <p className="text-xs text-muted-foreground mt-0.5">
-                {formatBRT(horarioReserva, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}
+                Entrou às {formatBRT(entry.created_at, { hour: '2-digit', minute: '2-digit' })}
+                {' · '}
+                {formatEspera(entry.created_at)}
               </p>
             )}
           </div>
