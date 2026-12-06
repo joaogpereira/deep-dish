@@ -26,6 +26,8 @@ class AssistenteChatEndpointTest extends TestCase
 
     private const ROTA = '/api/restaurante/assistente/chat';
 
+    private const ROTA_CONVERSA = '/api/restaurante/assistente/conversa';
+
     private Restaurante $restaurante;
 
     protected function setUp(): void
@@ -271,6 +273,157 @@ class AssistenteChatEndpointTest extends TestCase
     }
 
     // ─── Auxiliares ──────────────────────────────────────────
+
+    // ─── GET da conversa aberta ──────────────────────────────
+
+    /**
+     * O bug que motivou a rota: a tela guardava mensagens e conversa_id so em
+     * memoria, e desmonta a cada troca de pagina do painel. Nao era so o
+     * historico que sumia — sem o conversa_id a pergunta seguinte abria conversa
+     * NOVA, e o modelo perdia o fio.
+     */
+    public function test_conversa_devolve_o_turno_que_acabou_de_ser_gravado(): void
+    {
+        Http::fake(['*' => Http::response($this->respondeTexto('Seu pico e as sextas, as 20h.'))]);
+
+        $conversaId = $this->perguntar('Qual meu horario de pico?')->json('conversa_id');
+
+        $this->buscarConversa()
+            ->assertOk()
+            ->assertJsonPath('conversa_id', $conversaId)
+            ->assertJsonPath('mensagens.0.papel', 'usuario')
+            ->assertJsonPath('mensagens.0.texto', 'Qual meu horario de pico?')
+            ->assertJsonPath('mensagens.1.papel', 'assistente')
+            ->assertJsonPath('mensagens.1.texto', 'Seu pico e as sextas, as 20h.');
+    }
+
+    public function test_conversa_vazia_quando_o_restaurante_nunca_perguntou(): void
+    {
+        $this->buscarConversa()
+            ->assertOk()
+            ->assertJsonPath('conversa_id', null)
+            ->assertJsonPath('mensagens', []);
+    }
+
+    /**
+     * O "Baseado em" de cada resposta vem dos nomes das ferramentas, e esse
+     * vinculo nao esta em coluna nenhuma: e posicional, as mensagens 'tool' do
+     * turno ficam entre a pergunta e a resposta final.
+     */
+    public function test_cada_resposta_volta_com_as_ferramentas_do_seu_proprio_turno(): void
+    {
+        $conversa = $this->conversaCom([
+            ['role' => 'user', 'content' => 'Qual meu pico?'],
+            ['role' => 'assistant', 'content' => null],
+            ['role' => 'tool', 'content' => '{}', 'name' => 'horario_de_pico'],
+            ['role' => 'assistant', 'content' => 'Sextas, as 20h.'],
+            ['role' => 'user', 'content' => 'E o abandono?'],
+            ['role' => 'assistant', 'content' => null],
+            ['role' => 'tool', 'content' => '{}', 'name' => 'taxa_de_abandono'],
+            ['role' => 'assistant', 'content' => 'Doze por cento.'],
+        ]);
+
+        $mensagens = $this->buscarConversa()->assertOk()->json('mensagens');
+
+        // O pedido de ferramenta (assistant sem texto) nao gera bolha.
+        $this->assertCount(4, $mensagens);
+        $this->assertSame(['horario_de_pico'], $mensagens[1]['ferramentas_usadas']);
+        $this->assertSame(['taxa_de_abandono'], $mensagens[3]['ferramentas_usadas']);
+        $this->assertArrayNotHasKey('ferramentas_usadas', $mensagens[0]);
+        $this->assertSame($conversa->id, $this->buscarConversa()->json('conversa_id'));
+    }
+
+    public function test_conversa_de_outro_restaurante_nao_aparece(): void
+    {
+        $outro = Restaurante::factory()->create();
+        AssistenteConversa::create(['restaurante_id' => $outro->id]);
+
+        $this->buscarConversa()
+            ->assertOk()
+            ->assertJsonPath('conversa_id', null)
+            ->assertJsonPath('mensagens', []);
+    }
+
+    /** A conversa em que se estava falando e a mais TOCADA, nao a mais criada. */
+    public function test_volta_a_conversa_mais_recentemente_tocada(): void
+    {
+        $antiga = $this->conversaCom([['role' => 'user', 'content' => 'antiga']]);
+        $nova = $this->conversaCom([['role' => 'user', 'content' => 'nova']]);
+
+        $antiga->forceFill(['updated_at' => now()->subHour()])->saveQuietly();
+        $nova->forceFill(['updated_at' => now()])->saveQuietly();
+
+        $this->buscarConversa()->assertOk()->assertJsonPath('conversa_id', $nova->id);
+
+        $antiga->forceFill(['updated_at' => now()->addHour()])->saveQuietly();
+
+        $this->buscarConversa()->assertOk()->assertJsonPath('conversa_id', $antiga->id);
+    }
+
+    /**
+     * A tela nao mostra mais turnos do que o modelo recebe de contexto: senao
+     * "como eu te perguntei la em cima" falharia sem explicacao.
+     */
+    public function test_corta_no_mesmo_teto_de_turnos_que_o_modelo_recebe(): void
+    {
+        config(['assistente.historico_turnos' => 2]);
+
+        $mensagens = [];
+        foreach (range(1, 5) as $i) {
+            $mensagens[] = ['role' => 'user', 'content' => "pergunta {$i}"];
+            $mensagens[] = ['role' => 'assistant', 'content' => "resposta {$i}"];
+        }
+        $this->conversaCom($mensagens);
+
+        $exibidas = $this->buscarConversa()->assertOk()->json('mensagens');
+
+        $this->assertCount(4, $exibidas);
+        $this->assertSame('pergunta 4', $exibidas[0]['texto']);
+        $this->assertSame('resposta 5', $exibidas[3]['texto']);
+    }
+
+    /** Ler a conversa nao pode gastar a cota de PERGUNTA, que e o que custa. */
+    public function test_ler_a_conversa_nao_consome_o_limite_do_assistente(): void
+    {
+        config(['assistente.requisicoes_por_minuto' => 2]);
+
+        foreach (range(1, 5) as $ignorado) {
+            $this->buscarConversa()->assertOk();
+        }
+
+        Http::fake(['*' => Http::response($this->respondeTexto('ok'))]);
+
+        $this->perguntar('e agora?')->assertOk();
+    }
+
+    public function test_conversa_exige_autenticacao(): void
+    {
+        $this->getJson(self::ROTA_CONVERSA)->assertUnauthorized();
+    }
+
+    private function buscarConversa(): \Illuminate\Testing\TestResponse
+    {
+        return $this
+            ->withHeader('Authorization', 'Bearer '.auth('restaurante')->login($this->restaurante))
+            ->getJson(self::ROTA_CONVERSA);
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $mensagens
+     */
+    private function conversaCom(array $mensagens): AssistenteConversa
+    {
+        $conversa = AssistenteConversa::create(['restaurante_id' => $this->restaurante->id]);
+
+        foreach ($mensagens as $i => $mensagem) {
+            AssistenteMensagem::create(array_merge(
+                ['conversa_id' => $conversa->id, 'posicao' => $i + 1],
+                $mensagem,
+            ));
+        }
+
+        return $conversa;
+    }
 
     private function perguntar(string $mensagem, ?string $conversaId = null): \Illuminate\Testing\TestResponse
     {

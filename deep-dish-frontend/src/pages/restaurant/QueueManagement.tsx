@@ -8,7 +8,7 @@ import { ClienteFilaEntry } from '@/types';
 import { Link } from 'react-router-dom';
 import { ListOrdered, Users, Clock, QrCode, ShieldCheck } from 'lucide-react';
 import { toast } from 'sonner';
-import { formatBRT } from '@/lib/utils';
+import { formatBRT, formatEspera } from '@/lib/utils';
 import { useAuth } from '@/contexts/AuthContext';
 import { useRealtime } from '@/hooks/useRealtime';
 
@@ -112,10 +112,15 @@ const QueueManagement: React.FC = () => {
                     <Users className="h-3.5 w-3.5" />
                     {e.qntd_pessoas} {e.qntd_pessoas === 1 ? 'pessoa' : 'pessoas'}
                   </span>
-                  {e.fila?.horario_reserva && (
+                  {/* A CHEGADA, não o horario_reserva da Fila: aquele é a
+                      janela de hora cheia, igual para todos que entraram na
+                      mesma hora — não dizia quem esperava há mais tempo, que é
+                      o que o salão precisa saber. */}
+                  {e.created_at && (
                     <span className="flex items-center gap-1">
                       <Clock className="h-3.5 w-3.5" />
-                      {formatBRT(e.fila.horario_reserva, { hour: '2-digit', minute: '2-digit' })}
+                      {formatBRT(e.created_at, { hour: '2-digit', minute: '2-digit' })}
+                      <span className="text-muted-foreground/70">· {formatEspera(e.created_at)}</span>
                     </span>
                   )}
                 </div>

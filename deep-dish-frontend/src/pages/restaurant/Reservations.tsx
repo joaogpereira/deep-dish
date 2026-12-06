@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Button } from '@/components/ui/button';
 import StatusBadge from '@/components/StatusBadge';
+import ConfirmModal from '@/components/ConfirmModal';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Paginated, Reserva } from '@/types';
 import { reservationsService } from '@/services/reservations.service';
@@ -27,6 +28,7 @@ const Reservations: React.FC = () => {
   const [checkinId, setCheckinId]       = useState<string | null>(null);
   const [liberandoId, setLiberandoId]   = useState<string | null>(null);
   const [deletingId, setDeletingId]     = useState<string | null>(null);
+  const [removerId, setRemoverId]       = useState<string | null>(null);
 
   const fetchPage = useCallback(async (p: number, group: StatusGroup, silent = false) => {
     if (!silent) setLoading(true);
@@ -96,17 +98,26 @@ const Reservations: React.FC = () => {
     }
   };
 
-  const handleDelete = async (id: string) => {
-    if (!window.confirm('Excluir este registro permanentemente?')) return;
+  /**
+   * "Remover da lista", nao "excluir": o backend faz soft delete e o
+   * AnalyticsService le por query builder, que ignora o escopo de soft delete.
+   * Ou seja, o registro continua contando no dashboard — e um descarte de VISTA,
+   * nao de dado. O texto antigo ("excluir permanentemente") prometia uma perda
+   * que nao acontece e assustava quem so queria limpar a lista.
+   */
+  const handleRemover = async () => {
+    const id = removerId;
+    if (!id) return;
     setDeletingId(id);
     try {
       await reservationsService.deleteRestaurantReservation(id);
-      toast.success('Reserva excluída.');
+      toast.success('Registro removido da lista.');
+      setRemoverId(null);
       const nextPage = pageData.data.length === 1 && page > 1 ? page - 1 : page;
       setPage(nextPage);
       await fetchPage(nextPage, statusGroup);
     } catch (err) {
-      const msg = err instanceof ApiError ? err.message : 'Erro ao excluir reserva';
+      const msg = err instanceof ApiError ? err.message : 'Erro ao remover registro';
       toast.error(msg);
     } finally {
       setDeletingId(null);
@@ -155,12 +166,12 @@ const Reservations: React.FC = () => {
               const isDeletando = deletingId === id;
               const podeCheckin = r.status === 'confirmada';
               const podeLiberar = r.status === 'em_andamento';
-              const podeExcluir = ['liberada', 'expirada', 'cancelada'].includes(r.status);
+              const podeRemover = ['liberada', 'expirada', 'cancelada'].includes(r.status);
 
               return (
                 <div
                   key={id}
-                  className={`rounded-2xl bg-card p-4 shadow-card flex flex-col sm:flex-row sm:items-center gap-3 transition-all duration-200 hover:shadow-card-hover ${podeExcluir ? 'opacity-70' : ''}`}
+                  className={`rounded-2xl bg-card p-4 shadow-card flex flex-col sm:flex-row sm:items-center gap-3 transition-all duration-200 hover:shadow-card-hover ${podeRemover ? 'opacity-70' : ''}`}
                 >
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
@@ -206,14 +217,15 @@ const Reservations: React.FC = () => {
                         {isLiberando ? 'Liberando...' : 'Liberar mesa'}
                       </Button>
                     )}
-                    {podeExcluir && (
+                    {podeRemover && (
                       <Button
                         size="sm"
                         variant="ghost"
                         className="text-destructive hover:text-destructive hover:bg-destructive/10 h-9 w-9 p-0"
-                        onClick={() => handleDelete(id)}
+                        onClick={() => setRemoverId(id)}
                         disabled={isDeletando}
-                        title="Excluir registro"
+                        title="Remover da lista"
+                        aria-label="Remover da lista"
                       >
                         <Trash2 className="h-4 w-4" />
                       </Button>
@@ -238,6 +250,16 @@ const Reservations: React.FC = () => {
           )}
         </>
       )}
+
+      <ConfirmModal
+        open={removerId !== null}
+        onClose={() => setRemoverId(null)}
+        onConfirm={handleRemover}
+        title="Remover da lista?"
+        description="O registro sai desta lista, mas continua salvo no sistema e segue contando nos relatórios do dashboard. É só limpeza de visualização — nada é apagado de verdade."
+        confirmLabel="Remover da lista"
+        isLoading={deletingId !== null}
+      />
     </div>
   );
 };

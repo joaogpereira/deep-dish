@@ -48,6 +48,17 @@ class ReservaController extends Controller
     private const FALLBACK_SESSAO_MAXIMA_HORAS = 12;
 
     /**
+     * O fuso em que 'horario_abertura' e 'horario_fechamento' são lidos.
+     *
+     * Essas colunas guardam relógio de parede ("21:00" é 21h em São Paulo), não
+     * instante. O banco e o app rodam em UTC, então montar um datetime a partir
+     * delas SEM dizer o fuso produz um horário três horas adiantado — foi o que
+     * acontecia aqui e fazia toda sessão com check-in depois das 19h BRT expirar
+     * no ciclo seguinte.
+     */
+    private const FUSO = 'America/Sao_Paulo';
+
+    /**
      * Expira reservas vencidas:
      *  - 'confirmada' cujo horário + tolerância de no-show já passou.
      *  - 'em_andamento' após o horário de fechamento do restaurante + folga.
@@ -84,9 +95,12 @@ class ReservaController extends Controller
                     ->isPast();
             }
 
-            // Monta o datetime de fechamento do dia da reserva
+            // Monta o datetime de fechamento do dia da reserva, NO FUSO DO
+            // RESTAURANTE. O setTimezone antes do startOfDay é o que importa:
+            // sem ele o "dia" e o "21:00" saíam em UTC, e o limite caía às 18h
+            // BRT — toda sessão da noite expirava no ciclo seguinte ao check-in.
             [$fh, $fm] = array_map('intval', explode(':', substr($fechamentoStr, 0, 5)));
-            $dataBase = Carbon::parse($referencia)->startOfDay();
+            $dataBase = Carbon::parse($referencia)->setTimezone(self::FUSO)->startOfDay();
             $fechamento = $dataBase->copy()->setTime($fh, $fm);
 
             // Restaurantes que fecham depois da meia-noite (ex: 02:00)
@@ -164,7 +178,7 @@ class ReservaController extends Controller
         $partySize = (int) $request->input('party_size');
         $horarioInput = $request->input('horario_reserva');
         // Mantém o offset original (BRT) para validar o horário de funcionamento
-        $horarioReservaBRT = Carbon::parse($horarioInput)->setTimezone('America/Sao_Paulo');
+        $horarioReservaBRT = Carbon::parse($horarioInput)->setTimezone(self::FUSO);
         // Converte para UTC para armazenamento e comparações de sobreposição
         $horarioReserva = Carbon::parse($horarioInput)->utc();
 
@@ -464,13 +478,16 @@ class ReservaController extends Controller
         }
 
         if (! in_array($reserva->status, self::STATUS_FINALIZADOS)) {
-            return response()->json(['error' => 'Só é possível excluir reservas finalizadas (liberada, expirada ou cancelada).'], 422);
+            return response()->json(['error' => 'Só é possível remover reservas finalizadas (liberada, expirada ou cancelada).'], 422);
         }
 
         $reserva->delete();
 
         OperacaoAtualizada::dispatch((string) $restauranteId);
 
-        return response()->json(['message' => 'Reserva excluída.']);
+        // "Removida da lista", nao "excluida": o delete e soft e o Analytics le
+        // por query builder, que ignora o escopo. O dado fica. Dizer "excluida"
+        // prometia ao restaurante uma perda que nao acontece.
+        return response()->json(['message' => 'Reserva removida da lista.']);
     }
 }

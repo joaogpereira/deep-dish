@@ -135,6 +135,39 @@ class OpenRouterClientTest extends TestCase
         $this->assertStringContainsString('tempo de resposta', (string) $resposta->erro);
     }
 
+    /**
+     * Interceptação de TLS não pode ser relatada como timeout.
+     *
+     * Aconteceu de verdade: numa rede com firewall que inspeciona HTTPS, a chamada
+     * falha em ~67ms com cURL 60, e a mensagem antiga mandava procurar timeout e
+     * rate limit — nenhum ajuste de timeout resolve certificado.
+     */
+    public function test_falha_de_certificado_nao_e_relatada_como_timeout(): void
+    {
+        Http::fake(fn () => throw new ConnectionException(
+            'cURL error 60: SSL certificate problem: self-signed certificate in certificate chain'
+        ));
+
+        $resposta = app(OpenRouterClient::class)->conversar([['role' => 'user', 'content' => 'oi']]);
+
+        $this->assertFalse($resposta->ok);
+        $this->assertStringContainsString('certificado', (string) $resposta->erro);
+        $this->assertStringNotContainsString('tempo de resposta', (string) $resposta->erro);
+    }
+
+    /** 'cURL error 6' (DNS) não pode cair na regra do 60 (certificado). */
+    public function test_falha_de_dns_tem_mensagem_propria(): void
+    {
+        Http::fake(fn () => throw new ConnectionException(
+            'cURL error 6: Could not resolve host: openrouter.ai'
+        ));
+
+        $resposta = app(OpenRouterClient::class)->conversar([['role' => 'user', 'content' => 'oi']]);
+
+        $this->assertFalse($resposta->ok);
+        $this->assertStringContainsString('resolver o endereço', (string) $resposta->erro);
+    }
+
     public function test_resposta_malformada_vira_falha_e_nao_excecao(): void
     {
         Http::fake(['*' => Http::response(['sem' => 'choices'])]);
@@ -143,6 +176,41 @@ class OpenRouterClientTest extends TestCase
 
         $this->assertFalse($resposta->ok);
         $this->assertStringContainsString('formato inesperado', (string) $resposta->erro);
+    }
+
+    /**
+     * Modelo de raciocínio devolve 'content' nulo e põe a saída em 'reasoning'.
+     * Sem ferramenta pedida, isso é beco sem saída: entregar como sucesso põe uma
+     * bolha de resposta em branco na tela do dono do restaurante, sem explicação.
+     */
+    public function test_resposta_vazia_sem_ferramenta_vira_falha(): void
+    {
+        Http::fake(['*' => Http::response([
+            'id' => 'gen-vazio',
+            'model' => 'modelo/economico',
+            'choices' => [[
+                'finish_reason' => 'stop',
+                'message' => ['role' => 'assistant', 'content' => null, 'reasoning' => 'pensei muito e nao concluí'],
+            ]],
+            'usage' => ['prompt_tokens' => 10, 'completion_tokens' => 5, 'total_tokens' => 15],
+        ])]);
+
+        $resposta = app(OpenRouterClient::class)->conversar([['role' => 'user', 'content' => 'oi']]);
+
+        $this->assertFalse($resposta->ok);
+        $this->assertSame('', $resposta->texto);
+        $this->assertStringContainsString('não conseguiu formular', (string) $resposta->erro);
+    }
+
+    /** Só espaço em branco é tão vazio quanto nulo. */
+    public function test_resposta_so_com_espaco_tambem_vira_falha(): void
+    {
+        Http::fake(['*' => Http::response($this->corpoDeResposta("  \n "))]);
+
+        $resposta = app(OpenRouterClient::class)->conversar([['role' => 'user', 'content' => 'oi']]);
+
+        $this->assertFalse($resposta->ok);
+        $this->assertStringContainsString('não conseguiu formular', (string) $resposta->erro);
     }
 
     // ───────────── Preparo para a #178 ─────────────
