@@ -45,3 +45,24 @@ export function hojeEmBRT(): string {
 export function toISOBRT(date: string, time: string): string {
   return `${date}T${time}:00-03:00`;
 }
+
+/**
+ * Há quanto tempo o instante passou, em texto curto: "há 6 min", "há 1h20".
+ *
+ * Existe por causa da fila: as telas mostravam o `horario_reserva` da Fila, que
+ * é a JANELA de hora cheia (`now()->startOfHour()`), igual para todo mundo que
+ * entrou naquela hora. Quem escaneou o QR às 20:56 via "20:00", e o painel do
+ * restaurante não tinha como distinguir quem esperava há mais tempo. A chegada
+ * de verdade é o `created_at` da entrada.
+ */
+export function formatEspera(iso: string, agora: Date = new Date()): string {
+  const entrada = new Date(iso.replace(' ', 'T')).getTime();
+  const minutos = Math.max(0, Math.floor((agora.getTime() - entrada) / 60_000));
+
+  if (minutos < 60) return `há ${minutos} min`;
+
+  const horas = Math.floor(minutos / 60);
+  const resto = minutos % 60;
+
+  return resto === 0 ? `há ${horas}h` : `há ${horas}h${String(resto).padStart(2, '0')}`;
+}

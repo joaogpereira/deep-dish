@@ -96,6 +96,98 @@ class AssistenteChatController extends Controller
     }
 
     /**
+     * GET /api/restaurante/assistente/conversa
+     *
+     * A conversa em aberto do restaurante. Sem isto, a tela guardava as
+     * mensagens e o conversa_id só em memória: trocar de página zerava os dois,
+     * e a pergunta seguinte abria conversa NOVA — ou seja, não era só o
+     * histórico que desaparecia da tela, o modelo perdia o fio. No celular
+     * acontecia a toda navegação.
+     *
+     * O servidor é a fonte da verdade, não o localStorage: a conversa é do
+     * restaurante, e assim ela acompanha quem abre o painel em outro aparelho.
+     */
+    public function conversa(): JsonResponse
+    {
+        $restauranteId = (string) auth('restaurante')->id();
+
+        // A mais recentemente TOCADA, não a mais recentemente criada: o
+        // gravarTurno() dá touch() a cada turno, então updated_at é a conversa
+        // em que se estava falando.
+        $conversa = AssistenteConversa::where('restaurante_id', $restauranteId)
+            ->orderByDesc('updated_at')
+            ->first();
+
+        if ($conversa === null) {
+            return response()->json(['conversa_id' => null, 'mensagens' => []]);
+        }
+
+        return response()->json([
+            'conversa_id' => $conversa->id,
+            'mensagens' => $this->paraExibicao($conversa),
+        ]);
+    }
+
+    /**
+     * A conversa no formato que a TELA mostra — diferente do historico(), que
+     * monta o que o modelo consome.
+     *
+     * Duas diferenças. Primeira: aqui entram as ferramentas, porque é delas que
+     * sai o "Baseado em" de cada resposta. Esse vínculo não está em coluna
+     * nenhuma, é posicional — as mensagens 'tool' de um turno ficam entre a
+     * pergunta e a resposta final —, então acumula os nomes e esvazia nas DUAS
+     * bordas do turno. Em conversa bem formada um reset só já bastaria; o outro
+     * é para um trecho torto (sobra de turno interrompido) não pendurar a
+     * ferramenta de um turno na resposta do seguinte.
+     *
+     * Segunda: o corte é o mesmo teto de turnos que o modelo recebe. Mostrar
+     * mais do que ele lembra criaria a ilusão de que a conversa inteira está no
+     * contexto, e "como eu te perguntei lá em cima" falharia sem explicação.
+     *
+     * @return list<array{papel: string, texto: string, ferramentas_usadas?: list<string>}>
+     */
+    private function paraExibicao(AssistenteConversa $conversa): array
+    {
+        $saida = [];
+        $ferramentas = [];
+
+        foreach ($conversa->mensagens()->get(['role', 'content', 'name']) as $mensagem) {
+            if ($mensagem->role === 'tool') {
+                if (is_string($mensagem->name) && $mensagem->name !== '') {
+                    $ferramentas[] = $mensagem->name;
+                }
+
+                continue;
+            }
+
+            $texto = trim((string) $mensagem->content);
+
+            // Assistente sem texto é o pedido de ferramenta: não tem bolha.
+            if ($texto === '') {
+                continue;
+            }
+
+            if ($mensagem->role === 'user') {
+                $saida[] = ['papel' => 'usuario', 'texto' => $texto];
+                $ferramentas = [];
+            } elseif ($mensagem->role === 'assistant') {
+                $saida[] = [
+                    'papel' => 'assistente',
+                    'texto' => $texto,
+                    'ferramentas_usadas' => array_values(array_unique($ferramentas)),
+                ];
+                $ferramentas = [];
+            }
+        }
+
+        $limite = max(0, (int) config('assistente.historico_turnos')) * 2;
+
+        return $limite > 0 && count($saida) > $limite
+            ? array_values(array_slice($saida, -$limite))
+            : $saida;
+    }
+
+    /**
      * Os últimos turnos, só com o texto de usuário e assistente.
      *
      * As trocas de ferramenta ficam de fora por dois motivos. Custo: o resultado

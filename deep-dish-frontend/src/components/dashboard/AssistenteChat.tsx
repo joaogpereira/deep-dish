@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, ArrowDown, BarChart3, Clock, Gauge, RotateCw, Send, Sparkles } from 'lucide-react';
+import { AlertTriangle, ArrowDown, BarChart3, Clock, Gauge, MessageSquarePlus, RotateCw, Send, Sparkles } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { assistenteService } from '@/services/assistente.service';
 import { ApiError } from '@/services/httpClient';
@@ -77,8 +77,34 @@ export const AssistenteChat: React.FC<AssistenteChatProps> = ({ onVerGrafico }) 
   const [texto, setTexto] = useState('');
   const [carregando, setCarregando] = useState(false);
   const [falha, setFalha] = useState<Falha | null>(null);
+  const [restaurando, setRestaurando] = useState(true);
   const conversaId = useRef<string>();
   const fim = useRef<HTMLDivElement>(null);
+
+  // A conversa vive no servidor, não aqui: este componente desmonta a cada
+  // troca de página do painel (no celular, a toda navegação) e antes disso
+  // levava as mensagens E o conversa_id junto. A pergunta seguinte abria
+  // conversa nova, então o modelo também perdia o fio.
+  useEffect(() => {
+    let ativo = true;
+
+    assistenteService.conversaAtual()
+      .then(({ conversa_id, mensagens: salvas }) => {
+        if (!ativo) return;
+        conversaId.current = conversa_id ?? undefined;
+        setMensagens(salvas.map(m => ({
+          papel: m.papel,
+          texto: m.texto,
+          fontes: m.ferramentas_usadas ? [...new Set(m.ferramentas_usadas)] : undefined,
+        })));
+      })
+      // Silencioso: nao poder restaurar e so comecar do zero, que e o
+      // comportamento antigo. Avisar de uma falha nisso assustaria sem motivo.
+      .catch(() => {})
+      .finally(() => { if (ativo) setRestaurando(false); });
+
+    return () => { ativo = false; };
+  }, []);
 
   useEffect(() => {
     fim.current?.scrollIntoView?.({ block: 'nearest' });
@@ -103,9 +129,22 @@ export const AssistenteChat: React.FC<AssistenteChatProps> = ({ onVerGrafico }) 
     }
   }
 
+  // Necessário a partir do momento em que a conversa passa a ser restaurada:
+  // antes, sair da página dava o recomeço de graça. Sem este botão o
+  // restaurante ficaria preso a uma conversa eterna, e toda pergunta nova
+  // carregaria o contexto das anteriores querendo ou não.
+  function novaConversa() {
+    conversaId.current = undefined;
+    setMensagens([]);
+    setFalha(null);
+    setTexto('');
+  }
+
   function enviar(pergunta: string) {
     const limpa = pergunta.trim();
-    if (!limpa || carregando || limiteAtingido) return;
+    // 'restaurando' também barra: perguntar antes de o conversa_id salvo
+    // chegar abriria uma conversa nova e deixaria a antiga órfã.
+    if (!limpa || carregando || limiteAtingido || restaurando) return;
     setTexto('');
     setMensagens(m => [...m, { papel: 'usuario', texto: limpa }]);
     perguntar(limpa);
@@ -117,10 +156,22 @@ export const AssistenteChat: React.FC<AssistenteChatProps> = ({ onVerGrafico }) 
         <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/8">
           <Sparkles className="h-[18px] w-[18px] text-primary" />
         </div>
-        <div>
+        <div className="min-w-0 flex-1">
           <h2 id="titulo-assistente" className="font-semibold text-foreground">Assistente</h2>
           <p className="text-sm text-muted-foreground">Pergunte sobre a operação. Toda resposta mostra de qual indicador veio.</p>
         </div>
+        {mensagens.length > 0 && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="min-h-[44px] shrink-0 text-muted-foreground"
+            onClick={novaConversa}
+            disabled={carregando}
+          >
+            <MessageSquarePlus className="h-4 w-4 sm:mr-2" />
+            <span className="hidden sm:inline">Nova conversa</span>
+          </Button>
+        )}
       </header>
 
       <div
@@ -128,7 +179,16 @@ export const AssistenteChat: React.FC<AssistenteChatProps> = ({ onVerGrafico }) 
         aria-label="Conversa com o assistente"
         className="max-h-[26rem] space-y-4 overflow-y-auto px-5 py-4"
       >
-        {mensagens.length === 0 && (
+        {/* 'restaurando' evita o pisca-pisca: sem ele as sugestões apareceriam
+            por um instante antes de a conversa salva chegar. */}
+        {restaurando && (
+          <div role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+            <RotateCw className="h-4 w-4 animate-spin" />
+            Recuperando a conversa…
+          </div>
+        )}
+
+        {!restaurando && mensagens.length === 0 && (
           <div>
             <p className="text-sm text-muted-foreground">Comece por uma destas perguntas:</p>
             <div className="mt-3 flex flex-wrap gap-2">
@@ -137,7 +197,7 @@ export const AssistenteChat: React.FC<AssistenteChatProps> = ({ onVerGrafico }) 
                   key={s}
                   type="button"
                   onClick={() => enviar(s)}
-                  disabled={carregando || limiteAtingido}
+                  disabled={carregando || limiteAtingido || restaurando}
                   className="min-h-[44px] rounded-full border bg-background px-4 text-left text-sm text-foreground transition-colors hover:border-primary hover:text-primary disabled:opacity-50"
                 >
                   {s}
@@ -213,7 +273,7 @@ export const AssistenteChat: React.FC<AssistenteChatProps> = ({ onVerGrafico }) 
           }}
           rows={1}
           maxLength={MAX_CARACTERES}
-          disabled={limiteAtingido}
+          disabled={limiteAtingido || restaurando}
           aria-label="Pergunta para o assistente"
           placeholder={limiteAtingido ? 'O assistente volta a funcionar amanhã.' : 'Pergunte sobre fila, espera, ocupação…'}
           // text-base (16px) evita o zoom automático do Safari do iPad ao focar.
@@ -223,7 +283,7 @@ export const AssistenteChat: React.FC<AssistenteChatProps> = ({ onVerGrafico }) 
           type="submit"
           size="icon"
           className="h-11 w-11 shrink-0 rounded-xl"
-          disabled={!texto.trim() || carregando || limiteAtingido}
+          disabled={!texto.trim() || carregando || limiteAtingido || restaurando}
           aria-label="Enviar pergunta"
         >
           <Send className="h-[18px] w-[18px]" />
