@@ -7,6 +7,11 @@
 **Período da validação:** noite de 22/11/2026 (horário de Brasília)  
 **Ambiente:** Windows 10, Git Bash, Docker Desktop 4.99.0 com WSL 2, PostgreSQL local e navegador.
 
+> **Nota da equipe de desenvolvimento (06/12/2026):** as correções pedidas na seção 6 foram
+> aplicadas e estão descritas em [`correcoes-readme-182.md`](correcoes-readme-182.md), item por
+> item. O relato abaixo não foi alterado — é o registro de quem testou. O item 6 da lista (rodar o
+> passo a passo de novo num ambiente limpo) continua pendente, por depender de outra pessoa.
+
 ## 1. Objetivo
 
 A proposta deste teste foi instalar o Deep-Dish em um computador que não estava preparado para rodar o projeto e verificar se as instruções do README eram suficientes. Além disso, aproveitei o ambiente local para testar alguns fluxos que aparecem na entrega do PI4, principalmente reservas, fila de espera e limpeza de mesas.
