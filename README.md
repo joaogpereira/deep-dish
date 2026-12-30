@@ -350,10 +350,36 @@ ou gerar o APK já na rede onde ele vai ser apresentado.
 
 ### Gerando o APK
 
-**Pré-requisitos:** Node.js `>= 18`, JDK 17 e o [Android Studio](https://developer.android.com/studio)
-(que traz o SDK e o `adb`). O backend precisa estar rodando e acessível pelo IP escolhido — o
-Compose já publica as portas em `0.0.0.0`, mas o firewall do Windows costuma pedir liberação das
-portas 8000 e 8081 na primeira vez.
+**Pré-requisitos:** Node.js `>= 18`, **JDK 21** e o [Android Studio](https://developer.android.com/studio)
+(que traz o SDK, o `adb` e o emulador). O backend precisa estar rodando e acessível pelo IP
+escolhido — o Compose já publica as portas em `0.0.0.0`, mas o firewall do Windows costuma pedir
+liberação das portas 8000 e 8081 na primeira vez.
+
+> **JDK 21, não 17.** O Capacitor 8 compila com `source release 21`; com o JDK 17 a build morre em
+> `:capacitor-android:compileDebugJavaWithJavac` com `invalid source release: 21`. Se o seu
+> `java -version` responde 17, aponte o Gradle para um JDK 21 sem mexer no PATH:
+>
+> ```bash
+> JAVA_HOME=/caminho/do/jdk-21 ./gradlew assembleDebug
+> ```
+>
+> Para não repetir isso a cada build, coloque `org.gradle.java.home` no **seu**
+> `~/.gradle/gradle.properties` — nunca no `gradle.properties` do repositório, que é versionado e
+> o caminho muda de máquina para máquina.
+
+> **Caminho com acento.** O Android Gradle Plugin recusa projetos cujo caminho tenha caracteres
+> não-ASCII, e o `gradle.properties` do repositório já traz `android.overridePathCheck=true` por
+> causa disso. O aviso é histórico: foi verificado que o `aapt2` compila normalmente. Se você
+> esbarrar em erro obscuro de `aapt2` ou do NDK, a causa provável é essa, e a saída é clonar o
+> repositório num caminho sem acento.
+
+Falta ainda um arquivo que o Android Studio cria sozinho ao abrir o projeto, e que é gitignored
+porque o caminho muda de máquina para máquina — se você não vai usar o Android Studio, crie à mão
+`deep-dish-frontend/android/local.properties`:
+
+```properties
+sdk.dir=C\:\\Users\\SEU_USUARIO\\AppData\\Local\\Android\\Sdk
+```
 
 ```bash
 cd deep-dish-frontend
@@ -377,10 +403,15 @@ e instalar à mão:
 # sai em android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
-> **Estado atual:** o projeto Android e o fluxo de build estão no repositório, e as telas foram
-> validadas em celular pelo navegador. A instalação e o uso do APK em aparelho físico **ainda não
-> têm resultado registrado** — é o item que falta para a entrega mobile ficar fechada, e está
-> anotado em [`docs/registro-decisao-mobile-pi4.md`](docs/registro-decisao-mobile-pi4.md).
+> **Estado atual (30/12/2026):** o APK **compila, instala, abre e fala com a API** — validado em
+> emulador Android 13, com login real e consulta ao backend. O registro completo, incluindo os
+> dois bloqueios de build que precisaram ser resolvidos, está em
+> [`docs/validacao-apk-android.md`](docs/validacao-apk-android.md).
+>
+> **Ainda não foi testado em aparelho físico.** Emulador prova a build e a integração; não prova
+> rolagem, teclado e botão voltar em hardware real — que é exatamente o que os gatilhos da decisão
+> React Native pedem avaliar. Esse item segue aberto em
+> [`docs/registro-decisao-mobile-pi4.md`](docs/registro-decisao-mobile-pi4.md).
 
 ### Notificações: o que o app faz e o que não faz
 
